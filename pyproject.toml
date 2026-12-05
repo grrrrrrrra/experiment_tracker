@@ -22,8 +22,9 @@ server = [
 pg = ["psycopg[binary]>=3.2"]
 ui = ["streamlit>=1.38", "plotly>=5.24", "pandas>=2.2"]
 cli = ["typer>=0.12"]
+system = ["psutil>=6"]
 tb = ["tensorboard>=2.17"]
-all = ["xt-tracker[server,pg,ui,cli,tb]"]
+all = ["xt-tracker[server,pg,ui,cli,tb,system]"]
 
 [project.scripts]
 xt = "xt_cli.main:app"
@@ -80,7 +81,7 @@ explicit_package_bases = true
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
-module = ["plotly.*", "pandas.*", "tensorboard.*", "streamlit.*"]
+module = ["plotly.*", "pandas.*", "tensorboard.*", "streamlit.*","psutil.*"]
 ignore_missing_imports = true
 
 # --------------------------------------------------------------------------- pytest / coverage
