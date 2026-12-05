@@ -32,9 +32,11 @@ with tracker.start_run("trial", {"lr": 0.03}) as run:
         run.log_metric("loss", 1 / (step + 1), step)
     run.log_artifact("README.md")
 
+
 @tracker.track(project="trial")
 def score(scale=2):
     return {"score": scale / 4}
+
 
 score()
 ```

@@ -27,7 +27,7 @@ try:
     else:
         raise TimeoutError("API startup")
     subprocess.run(command("tracker.demo"), check=True)  # noqa: S603
-    subprocess.run(
+    subprocess.run(  # noqa: S603
         command("streamlit", "run", "src/ui/app.py", "--server.address=127.0.0.1"), check=True
     )
 finally:

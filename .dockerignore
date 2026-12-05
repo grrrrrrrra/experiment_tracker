@@ -12,3 +12,9 @@ data
 .xt
 tests
 docs
+
+*.db
+artifacts
+.env
+xt.zip
+xt.bundle

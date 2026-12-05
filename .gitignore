@@ -30,3 +30,6 @@ runs/
 
 # Secrets
 .env
+
+/xt.zip
+/xt.bundle
