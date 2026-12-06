@@ -16,7 +16,7 @@ from tracker import __version__
 from tracker.jsonlog import configure_logging
 
 configure_logging()
-app = FastAPI(title="XT")
+app = FastAPI(title="Experiment Tracker")
 engine = sa.create_engine(os.getenv("XT_DATABASE_URL", "sqlite:///xt.db"))
 root = Path(os.getenv("XT_ARTIFACT_DIR", "artifacts"))
 meta = sa.MetaData()

@@ -1,11 +1,13 @@
+[client]
+toolbarMode = "viewer"
 [theme]
-base = "light"
-primaryColor = "#086B65"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F1F5F5"
-textColor = "#172D39"
+base = "dark"
+primaryColor = "#92dfc5"
+backgroundColor = "#10141d"
+secondaryBackgroundColor = "#202736"
+textColor = "#eef2fa"
 [theme.sidebar]
-backgroundColor = "#F1F5F5"
-secondaryBackgroundColor = "#FFFFFF"
+backgroundColor = "#171d29"
+secondaryBackgroundColor = "#252d3e"
 [browser]
 gatherUsageStats = false

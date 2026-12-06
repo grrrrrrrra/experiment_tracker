@@ -7,25 +7,61 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from tracker.calibration import PROJECT, calibrate
 from tracker.config import Settings
+from ui.theme import theme
 
-st.set_page_config(page_title="XT · Эксперименты", page_icon="📈", layout="wide")
-colors = ["#087F78", "#5355BE", "#C45424", "#1676AC", "#B43878", "#887015"]
+st.set_page_config(page_title="Experiment Tracker", page_icon="📈", layout="wide")
+colors = theme()
 states = {"FINISHED": "Завершён", "FAILED": "Ошибка", "KILLED": "Прерван", "RUNNING": "В работе"}
-st.markdown(
-    """<style>
-.block-container{padding-top:3.6rem;max-width:1480px}
-[data-testid="stMetric"]{padding:12px 18px;border:1px solid #8297a344;border-radius:13px}
-[data-testid="stMetricValue"]{font-variant-numeric:tabular-nums;font-weight:600}
-.xtbrand{font-size:23px;font-weight:750;letter-spacing:-.6px;margin-bottom:24px}
-.xtbrand b{background:#086b65;color:white;border-radius:10px;padding:7px 10px;margin-right:9px}
-</style>""",
-    unsafe_allow_html=True,
-)
-st.sidebar.markdown('<div class="xtbrand"><b>XT</b> Tracker</div>', unsafe_allow_html=True)
+
+
+def launch(api: httpx.Client) -> None:
+    with st.sidebar.expander("Новый эксперимент", expanded=True):
+        st.caption("Калибровка датчика · 50 шагов")
+        lr = st.select_slider(
+            "Скорость обучения", options=[0.01, 0.03, 0.08, 0.15, 0.3], value=0.08
+        )
+        start = st.button("Запустить эксперимент", type="primary", icon=":material/play_arrow:")
+    if start:
+        st.subheader("Калибровка датчика")
+        st.caption(
+            "Синтетические измерения. Ошибка на контрольной выборке в °C. "
+            "Дождитесь завершения перед сменой настроек."
+        )
+        bar = st.progress(0)
+        plot = st.empty()
+        history: list[dict[str, float]] = []
+
+        def update(step: int, loss: float, mae: float) -> None:
+            history.append({"Шаг": step, "MAE, °C": mae})
+            bar.progress(step / 50, text=f"Шаг {step} / 50 · MAE {mae:.3f} °C · MSE {loss:.3f}")
+            if step == 1 or step % 2 == 0:
+                fig = px.line(
+                    pd.DataFrame(history),
+                    x="Шаг",
+                    y="MAE, °C",
+                    markers=True,
+                    color_discrete_sequence=colors,
+                )
+                fig.update_xaxes(range=[1, 50])
+                plot.plotly_chart(fig, key=f"live_{step}")
+
+        rid = calibrate(lr=lr, progress=update)
+        result = api.get(f"/runs/{rid}").raise_for_status().json()
+        if result["status"] == "FINISHED":
+            st.session_state["project"] = PROJECT
+            st.session_state["notice"] = (
+                f"Запуск завершён · MAE {history[-1]['MAE, °C']:.3f} °C. "
+                "Прогнозы доступны во вкладке «Файлы и контекст»."
+            )
+            st.rerun()
 
 
 def dashboard(api: httpx.Client) -> None:
+    launch(api)
+    if "notice" in st.session_state:
+        st.success(st.session_state.pop("notice"))
     projects = api.get("/projects").raise_for_status().json()
     st.sidebar.button("Обновить данные", icon=":material/refresh:", use_container_width=True)
     if not projects:
@@ -36,7 +72,7 @@ def dashboard(api: httpx.Client) -> None:
             'with tracker.start_run("demo") as run:\n    run.log_metric("loss", 0.42, step=0)'
         )
         return
-    project = st.sidebar.selectbox("Проект", sorted(projects))
+    project = st.sidebar.selectbox("Проект", sorted(projects), key="project")
     rows = api.get("/runs", params={"project": project}).raise_for_status().json()
     total = len(rows)
     st.sidebar.divider()
@@ -217,7 +253,11 @@ def dashboard(api: httpx.Client) -> None:
             blob = api.get(base + "/" + quote(name, safe="")).raise_for_status().content
             if name.lower().endswith((".png", ".jpg", ".jpeg")):
                 st.image(blob)
-            if name.lower().endswith((".txt", ".json", ".csv")):
+            if name == "predictions.csv":
+                from io import BytesIO
+
+                st.dataframe(pd.read_csv(BytesIO(blob)), hide_index=True)
+            elif name.lower().endswith((".txt", ".json", ".csv")):
                 st.code(
                     blob[:8192].decode(errors="replace"),
                     language="json" if name.endswith(".json") else None,
