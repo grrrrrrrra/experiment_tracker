@@ -1,0 +1,7 @@
+services:
+  api:
+    image: grrrrrrrra/xt-server:latest
+  demo:
+    image: grrrrrrrra/xt-server:latest
+  ui:
+    image: grrrrrrrra/xt-ui:latest

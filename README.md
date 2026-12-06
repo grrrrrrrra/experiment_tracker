@@ -21,6 +21,12 @@ docker compose up --build
 
 Для запуска без демонстрационных данных используйте `docker compose up --build api ui`. База и файлы сохраняются в томе `data` между перезапусками.
 
+Для запуска опубликованной версии без сборки используйте команду ниже. Если данные уже есть, добавьте в конце `api ui`, чтобы не создавать повторные эксперименты.
+
+```sh
+docker compose -f docker-compose.yml -f compose.hub.yml up -d --pull always --no-build
+```
+
 **Без Docker** тот же пример можно запустить с Python 3.12 и uv.
 
 ```sh

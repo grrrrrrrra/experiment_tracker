@@ -21,6 +21,7 @@ CMD ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 # ------------------------------------------------------------------ ui
 FROM base AS ui
+COPY .streamlit ./.streamlit
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-dev --no-install-project --extra ui
 COPY src ./src
