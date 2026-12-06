@@ -1,11 +1,22 @@
+import os
+
+import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from server import main
 
 
-def test_roundtrip(tmp_path, monkeypatch):
-    engine = sa.create_engine("sqlite:///" + (tmp_path / "test.db").as_posix())
+@pytest.mark.parametrize("backend", ["sqlite", "postgresql"])
+def test_roundtrip(tmp_path, monkeypatch, backend):
+    if backend == "postgresql" and not os.getenv("XT_TEST_POSTGRES"):
+        pytest.skip("Set XT_TEST_POSTGRES to an empty disposable test database")
+    url = (
+        "sqlite:///" + (tmp_path / "test.db").as_posix()
+        if backend == "sqlite"
+        else os.environ["XT_TEST_POSTGRES"]
+    )
+    engine = sa.create_engine(url)
     monkeypatch.setattr(main, "engine", engine)
     monkeypatch.setattr(main, "root", tmp_path)
     main.meta.create_all(engine)

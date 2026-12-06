@@ -11,6 +11,7 @@ import streamlit as st
 
 from tracker.config import Settings
 from tracker.descent import PROJECT, descend
+from ui.import_panel import upload
 from ui.report_panel import report
 from ui.theme import theme
 
@@ -153,11 +154,15 @@ def compare_models(
 
 
 def dashboard(api: httpx.Client) -> None:
+    if "pending_project" in st.session_state:
+        st.session_state["project"] = st.session_state.pop("pending_project")
     launch(api)
     if "notice" in st.session_state:
         st.success(st.session_state.pop("notice"))
     projects = api.get("/projects").raise_for_status().json()
     st.sidebar.button("Обновить данные", icon=":material/refresh:", use_container_width=True)
+    if st.sidebar.button("Импорт CSV", icon=":material/upload_file:"):
+        upload(st.session_state.get("project", projects[0] if projects else ""))
     if not projects:
         st.title("Первый эксперимент")
         st.info("Запишите метрику из Python и обновите данные.")

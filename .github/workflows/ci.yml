@@ -7,6 +7,18 @@ on:
 
 jobs:
   checks:
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: metricat_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+    env:
+      XT_TEST_POSTGRES: postgresql+psycopg://postgres:test@localhost:5432/metricat_test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,3 +54,33 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  compose:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start application and populate the database
+        run: |
+          docker compose up --build -d api ui
+          docker compose run --build --rm demo
+          curl --retry 10 --retry-connrefused -fsS http://localhost:8501/_stcore/health
+          docker compose exec -T ui python -c "from streamlit.testing.v1 import AppTest; a = AppTest.from_file('src/ui/app.py', default_timeout=60).run(); assert not a.exception and not a.error; assert len(a.get('plotly_chart')) >= 2"
+          docker compose down
+          docker compose up -d --wait api ui
+          docker compose exec -T api python - <<'PY'
+          import httpx
+          with httpx.Client(base_url="http://localhost:8000") as client:
+              runs = client.get("/runs").raise_for_status().json()
+              assert len(runs) == 6
+              for run in runs:
+                  assert run["status"] == "FINISHED"
+                  path = "/runs/" + run["id"]
+                  assert len(client.get(path + "/metrics").json()) == 240
+                  assert client.get(path + "/artifacts/model.json").json()["weights"]
+          PY
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down

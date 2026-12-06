@@ -94,3 +94,23 @@ def accord(
         settings[key] = value
     for rid in import_report(folder, label, project, settings):
         typer.echo(rid)
+
+
+@app.command("import-csv")
+def import_csv(path: Path, project: str, model: str = "", host: str = "", name: str = "") -> None:
+    """Import one historical run from a UTF-8 CSV file."""
+    from tracker.csv_input import read_points
+
+    try:
+        points = read_points(path.read_bytes())
+    except (ValueError, OSError, csv.Error) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    with start_run(
+        project,
+        {"model": model} if model else {},
+        name=name or path.stem,
+        context={"source": "csv", "hostname": host or None, "file": path.name},
+    ) as run:
+        for key, step, value in points:
+            run.log_metric(key, value, step)
+    typer.echo(run.id)
