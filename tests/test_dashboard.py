@@ -31,7 +31,7 @@ def test_dashboard(respx_mock, monkeypatch):
     assert len(app.get("plotly_chart")) == 3
     assert app.metric[0].value == "2 / 2"
     assert app.code[-1].value == "sample"
-    app.sidebar.multiselect[1].select("1").run()
+    app.sidebar.multiselect[2].select("1").run()
     assert not app.exception
     assert app.metric[0].value == "1 / 2"
     app.sidebar.text_input[0].set_value("missing").run()

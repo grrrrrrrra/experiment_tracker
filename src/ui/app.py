@@ -9,12 +9,12 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from tracker.accord import changes
 from tracker.config import Settings
 from tracker.descent import PROJECT, descend
+from ui.report_panel import report
 from ui.theme import theme
 
-st.set_page_config(page_title="PurrTrace", page_icon="📈", layout="wide")
+st.set_page_config(page_title="MetriCat", page_icon="📈", layout="wide")
 colors = theme()
 states = {"FINISHED": "Завершён", "FAILED": "Ошибка", "KILLED": "Прерван", "RUNNING": "В работе"}
 
@@ -74,44 +74,6 @@ def launch(api: httpx.Client) -> None:
                 f"Шаг {lr:g} · x = {xs[-1]:.4f} · Ошибка {ys[-1]:.5g}. Файл trajectory.csv."
             )
             st.rerun()
-
-
-def regressions(api: httpx.Client, labels: dict[str, str]) -> None:
-    st.subheader("Какие ответы изменились?")
-    if len(labels) < 2:
-        st.info("Для сравнения нужны два запуска ACCORD.")
-        return
-    a = st.selectbox("Эталон", list(labels), index=1, format_func=lambda i: labels[i])
-    b = st.selectbox("Новая версия", [i for i in labels if i != a], format_func=lambda i: labels[i])
-    criterion = st.radio("Критерий", ["correct_behavior", "correct_5"], horizontal=True)
-
-    def items(r: str) -> Any:
-        return api.get(f"/runs/{r}/artifacts/accord-items.json").raise_for_status().json()
-
-    try:
-        result = pd.DataFrame(changes(items(a), items(b), criterion))
-    except (httpx.HTTPStatusError, KeyError, ValueError, TypeError):
-        st.info("Выберите два запуска, созданных командой xt import-accord.")
-        return
-    counts = Counter(result["Изменение"])
-    comparable = sum(counts[k] for k in ["Исправлено", "Регрессия", "Оба верны", "Обе ошибки"])
-    for col, title, value in zip(
-        st.columns(4),
-        ["Сопоставлено", "Исправлено", "Регрессии", "Вне сравнения"],
-        [comparable, counts["Исправлено"], counts["Регрессия"], len(result) - comparable],
-        strict=True,
-    ):
-        col.metric(title, value)
-    st.caption("Сверяем ID, группу и метку. Используйте одну версию набора.")
-    selected = st.multiselect(
-        "Показать", sorted(counts), default=[k for k in ["Регрессия", "Исправлено"] if counts[k]]
-    )
-    if selected:
-        result = result[result["Изменение"].isin(selected)]
-    st.dataframe(result, hide_index=True)
-    st.download_button(
-        "Скачать разбор", result.to_csv(index=False).encode("utf-8-sig"), "changes.csv", "text/csv"
-    )
 
 
 def compare_models(
@@ -206,7 +168,11 @@ def dashboard(api: httpx.Client) -> None:
         return
     project = st.sidebar.selectbox("Проект", sorted(projects), key="project")
     rows = api.get("/runs", params={"project": project}).raise_for_status().json()
+    hosts = sorted({r.get("context", {}).get("hostname") or "Не указан" for r in rows})
+    servers = st.sidebar.multiselect("Серверы", hosts, placeholder="Все серверы")
     total = len(rows)
+    if servers:
+        rows = [r for r in rows if (r.get("context", {}).get("hostname") or "Не указан") in servers]
     st.sidebar.divider()
     st.sidebar.subheader("Фильтры")
     query = st.sidebar.text_input("Поиск", placeholder="Название или ID")
@@ -258,12 +224,9 @@ def dashboard(api: httpx.Client) -> None:
         for r in rows
     }
     ids = list(labels)
-    curves, comparison, params, table, files = st.tabs(
-        ["Динамика", "Сравнение", "Параметры", "Все запуски", "Файлы и контекст"]
+    curves, comparison, reports, params, table, files = st.tabs(
+        ["Динамика", "Сравнение", "Отчёты", "Параметры", "Все запуски", "Файлы и контекст"]
     )
-    if any("revision" in r["params"] and "mode" in r["params"] for r in rows):
-        with st.expander("ACCORD · Разбор регрессий", expanded=False):
-            regressions(api, labels)
     chosen = st.sidebar.multiselect(
         "Запуски для графиков",
         ids,
@@ -271,13 +234,22 @@ def dashboard(api: httpx.Client) -> None:
         format_func=lambda i: labels[i],
         placeholder="Выберите запуски",
     )
+    cache: dict[str, list[dict[str, Any]]] = {}
+
+    def fetch(rid: str) -> list[dict[str, Any]]:
+        if rid not in cache:
+            cache[rid] = api.get(f"/runs/{rid}/metrics").raise_for_status().json()
+        return cache[rid]
+
+    with reports:
+        report(project, rows, labels, fetch)
     data: list[dict[str, object]] = []
     summary = []
     for r in rows:
         rid = r["id"]
         if rid not in chosen:
             continue
-        points = api.get(f"/runs/{rid}/metrics").raise_for_status().json()
+        points = fetch(rid)
         data.extend(dict(m, run=labels[rid]) for m in points)
         summary.append(
             {
@@ -298,6 +270,31 @@ def dashboard(api: httpx.Client) -> None:
                 label_visibility="collapsed",
             )
             series = df[df.key == metric]
+            mode = st.radio(
+                "Ось времени",
+                ["Шаги", "История запусков"],
+                horizontal=True,
+                index=int(series.groupby("run").size().max() == 1),
+            )
+            if mode == "История запусков":
+                dates = {
+                    labels[r["id"]]: datetime.fromtimestamp(r["started_at"], UTC) for r in rows
+                }
+                history = series.groupby("run", sort=False).tail(1).copy()
+                history["Начало UTC"] = history["run"].map(dates)
+                history = history.sort_values("Начало UTC")
+                trend = px.line(
+                    history,
+                    x="Начало UTC",
+                    y="value",
+                    markers=True,
+                    hover_name="run",
+                    labels={"value": metric},
+                    color_discrete_sequence=colors,
+                )
+                trend.update_traces(marker_size=11)
+                st.caption("Последнее значение каждого запуска по времени его начала.")
+                st.plotly_chart(trend)
             fig = px.line(
                 series,
                 x="step",
@@ -318,7 +315,8 @@ def dashboard(api: httpx.Client) -> None:
                 legend={"orientation": "h", "title_text": "", "y": -0.2},
                 margin={"t": 15, "l": 10, "r": 15, "b": 15},
             )
-            st.plotly_chart(fig)
+            if mode == "Шаги":
+                st.plotly_chart(fig)
             st.subheader("Результаты")
             result = (
                 series.groupby("run", sort=False)
@@ -365,6 +363,7 @@ def dashboard(api: httpx.Client) -> None:
             [
                 {
                     "Название": labels[r["id"]],
+                    "Сервер": r.get("context", {}).get("hostname"),
                     "Статус": states.get(r["status"], r["status"]),
                     "Начало (UTC)": datetime.fromtimestamp(r["started_at"], UTC).strftime(
                         "%d.%m.%Y %H:%M:%S"

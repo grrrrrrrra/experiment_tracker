@@ -24,7 +24,7 @@ def cat(coat: str, patch: str) -> str:
 
 
 def theme() -> list[str]:
-    st.sidebar.markdown('<div class="brand">PurrTrace</div>', unsafe_allow_html=True)
+    st.sidebar.markdown('<div class="brand">MetriCat</div>', unsafe_allow_html=True)
     cats = (
         st.sidebar.radio("Оформление", ["Cats Mode", "Классическая тёмная"], horizontal=True)
         == "Cats Mode"
