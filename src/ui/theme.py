@@ -24,7 +24,7 @@ def cat(coat: str, patch: str) -> str:
 
 
 def theme() -> list[str]:
-    st.sidebar.markdown('<div class="brand">Experiment Tracker</div>', unsafe_allow_html=True)
+    st.sidebar.markdown('<div class="brand">PurrTrace</div>', unsafe_allow_html=True)
     cats = (
         st.sidebar.radio("Оформление", ["Cats Mode", "Классическая тёмная"], horizontal=True)
         == "Cats Mode"
@@ -43,6 +43,18 @@ def theme() -> list[str]:
  [data-testid="stMetric"]{background:PANEL;padding:14px 18px;border-radius:14px;
  border:1px solid #ffffff15;border-top:3px solid ACCENT}
  [data-testid="stMetricValue"]{font-weight:650;font-variant-numeric:tabular-nums}
+ </style>""".replace("ACCENT", accent)
+        .replace("PANEL", panel)
+        .replace("BG", bg),
+        unsafe_allow_html=True,
+    )
+    if cats:
+        moving = st.sidebar.toggle("Анимация котов", True)
+        animals = "".join(
+            '<div class="runner">' + cat(a, b) + "</div>"
+            for a, b in [("#ffae59", "#c76334"), ("#fff1df", "#9d82ba"), ("#abb9db", "#63759b")]
+        )
+        scene = """<!doctype html><html><head><style>body{margin:0;overflow:hidden}
  .track{height:86px;overflow:hidden;position:relative;border-radius:18px;
  background:radial-gradient(circle at 85% 26%,#ffe5ac 0 12px,transparent 13px),
  linear-gradient(175deg,#392950,#725077 85%,#443350 86%);border-bottom:3px solid #efb886}
@@ -62,22 +74,14 @@ def theme() -> list[str]:
  .still .runner{animation:none;position:relative;display:inline-block;margin-left:12%}
  .still *{animation-play-state:paused!important}
  @media(prefers-reduced-motion:reduce){.track *{animation-play-state:paused!important}}
- </style>""".replace("ACCENT", accent)
-        .replace("PANEL", panel)
-        .replace("BG", bg),
-        unsafe_allow_html=True,
-    )
-    if cats:
-        moving = st.sidebar.toggle("Анимация котов", True)
-        animals = "".join(
-            '<div class="runner">' + cat(a, b) + "</div>"
-            for a, b in [("#ffae59", "#c76334"), ("#fff1df", "#9d82ba"), ("#abb9db", "#63759b")]
-        )
-        st.html(
-            '<div aria-hidden="true" class="track '
+ .runner:nth-child(2){animation-delay:-16s}</style></head><body>"""
+        st.iframe(
+            scene
+            + '<div aria-hidden="true" class="track '
             + ("" if moving else "still")
             + '"><div class="stars">✦ · ✧ · ✦ · ✧ · ✦ · ✧ · ✦</div>'
             + animals
-            + "</div>"
+            + "</div></body></html>",
+            height=92,
         )
     return [accent, "#b6a0ff", "#65cafa", "#ff809c", "#a6df82", "#f5df73"]

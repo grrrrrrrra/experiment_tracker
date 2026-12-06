@@ -77,3 +77,20 @@ def import_tb(path: Path, project: str = "tensorboard") -> None:
         for key in tags:
             for event in events.Scalars(key):
                 run.log_metric(key, event.value, event.step)
+
+
+@app.command("import-accord")
+def accord(
+    folder: Path, label: str, project: str = "ACCORD", param: list[str] | None = None
+) -> None:
+    """Import metrics.csv and per_item.csv, one run per model and mode."""
+    from tracker.accord import import_report
+
+    settings = {}
+    for pair in param or []:
+        key, sep, value = pair.partition("=")
+        if not sep or not key or key in {"model", "mode", "revision"}:
+            raise typer.BadParameter("Use key=value, excluding model, mode and revision")
+        settings[key] = value
+    for rid in import_report(folder, label, project, settings):
+        typer.echo(rid)

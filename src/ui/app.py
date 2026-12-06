@@ -1,61 +1,193 @@
 from collections import Counter
 from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import quote
 
 import httpx
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
-from tracker.calibration import PROJECT, calibrate
+from tracker.accord import changes
 from tracker.config import Settings
+from tracker.descent import PROJECT, descend
 from ui.theme import theme
 
-st.set_page_config(page_title="Experiment Tracker", page_icon="📈", layout="wide")
+st.set_page_config(page_title="PurrTrace", page_icon="📈", layout="wide")
 colors = theme()
 states = {"FINISHED": "Завершён", "FAILED": "Ошибка", "KILLED": "Прерван", "RUNNING": "В работе"}
 
 
 def launch(api: httpx.Client) -> None:
-    with st.sidebar.expander("Новый эксперимент", expanded=True):
-        st.caption("Калибровка датчика · 50 шагов")
-        lr = st.select_slider(
-            "Скорость обучения", options=[0.01, 0.03, 0.08, 0.15, 0.3], value=0.08
-        )
-        start = st.button("Запустить эксперимент", type="primary", icon=":material/play_arrow:")
+    with st.sidebar.expander("Градиентный спуск", expanded=True):
+        st.caption("Найти минимум (x − 2)² за 12 шагов. Стартуем из x = 8.")
+        lr = st.select_slider("Скорость обучения", options=[0.05, 0.25, 0.5, 0.9, 1.0], value=0.25)
+        start = st.button("Запустить спуск", type="primary", icon=":material/play_arrow:")
     if start:
-        st.subheader("Калибровка датчика")
-        st.caption(
-            "Синтетические измерения. Ошибка на контрольной выборке в °C. "
-            "Дождитесь завершения перед сменой настроек."
-        )
+        st.subheader("Как точка движется к минимуму")
+        st.latex(r"f(x)=(x-2)^2 \qquad x_{next}=x-2\eta(x-2)")
         bar = st.progress(0)
         plot = st.empty()
-        history: list[dict[str, float]] = []
+        xs: list[float] = []
+        ys: list[float] = []
 
-        def update(step: int, loss: float, mae: float) -> None:
-            history.append({"Шаг": step, "MAE, °C": mae})
-            bar.progress(step / 50, text=f"Шаг {step} / 50 · MAE {mae:.3f} °C · MSE {loss:.3f}")
-            if step == 1 or step % 2 == 0:
-                fig = px.line(
-                    pd.DataFrame(history),
-                    x="Шаг",
-                    y="MAE, °C",
-                    markers=True,
-                    color_discrete_sequence=colors,
-                )
-                fig.update_xaxes(range=[1, 50])
-                plot.plotly_chart(fig, key=f"live_{step}")
+        def update(step: int, x: float, loss: float) -> None:
+            xs.append(x)
+            ys.append(loss)
+            bar.progress(step / 12, text=f"Шаг {step}/12 · x = {x:.4f} · Ошибка = {loss:.5g}")
+            grid = [i / 20 for i in range(-100, 181)]
+            fig = go.Figure()
+            fig.add_scatter(
+                x=grid, y=[(v - 2) ** 2 for v in grid], name="Функция", line_color="#8597c1"
+            )
+            fig.add_scatter(
+                x=xs,
+                y=ys,
+                name="Путь",
+                mode="lines+markers",
+                line={"dash": "dot", "color": colors[0]},
+            )
+            fig.add_scatter(
+                x=[2],
+                y=[0],
+                name="Минимум",
+                mode="markers",
+                marker={"symbol": "star", "size": 24, "color": "#76e5b3"},
+            )
+            fig.add_scatter(
+                x=[x],
+                y=[loss],
+                name="Сейчас",
+                mode="markers",
+                marker={"size": 16, "color": "#ff718e"},
+            )
+            fig.update_layout(
+                xaxis_title="x", yaxis_title="Ошибка", yaxis_range=[-4, 52], height=390
+            )
+            plot.plotly_chart(fig, key=f"live_{step}")
 
-        rid = calibrate(lr=lr, progress=update)
-        result = api.get(f"/runs/{rid}").raise_for_status().json()
-        if result["status"] == "FINISHED":
+        rid = descend(lr, progress=update)
+        if api.get(f"/runs/{rid}").raise_for_status().json()["status"] == "FINISHED":
             st.session_state["project"] = PROJECT
             st.session_state["notice"] = (
-                f"Запуск завершён · MAE {history[-1]['MAE, °C']:.3f} °C. "
-                "Прогнозы доступны во вкладке «Файлы и контекст»."
+                f"Шаг {lr:g} · x = {xs[-1]:.4f} · Ошибка {ys[-1]:.5g}. Файл trajectory.csv."
             )
             st.rerun()
+
+
+def regressions(api: httpx.Client, labels: dict[str, str]) -> None:
+    st.subheader("Какие ответы изменились?")
+    if len(labels) < 2:
+        st.info("Для сравнения нужны два запуска ACCORD.")
+        return
+    a = st.selectbox("Эталон", list(labels), index=1, format_func=lambda i: labels[i])
+    b = st.selectbox("Новая версия", [i for i in labels if i != a], format_func=lambda i: labels[i])
+    criterion = st.radio("Критерий", ["correct_behavior", "correct_5"], horizontal=True)
+
+    def items(r: str) -> Any:
+        return api.get(f"/runs/{r}/artifacts/accord-items.json").raise_for_status().json()
+
+    try:
+        result = pd.DataFrame(changes(items(a), items(b), criterion))
+    except (httpx.HTTPStatusError, KeyError, ValueError, TypeError):
+        st.info("Выберите два запуска, созданных командой xt import-accord.")
+        return
+    counts = Counter(result["Изменение"])
+    comparable = sum(counts[k] for k in ["Исправлено", "Регрессия", "Оба верны", "Обе ошибки"])
+    for col, title, value in zip(
+        st.columns(4),
+        ["Сопоставлено", "Исправлено", "Регрессии", "Вне сравнения"],
+        [comparable, counts["Исправлено"], counts["Регрессия"], len(result) - comparable],
+        strict=True,
+    ):
+        col.metric(title, value)
+    st.caption("Сверяем ID, группу и метку. Используйте одну версию набора.")
+    selected = st.multiselect(
+        "Показать", sorted(counts), default=[k for k in ["Регрессия", "Исправлено"] if counts[k]]
+    )
+    if selected:
+        result = result[result["Изменение"].isin(selected)]
+    st.dataframe(result, hide_index=True)
+    st.download_button(
+        "Скачать разбор", result.to_csv(index=False).encode("utf-8-sig"), "changes.csv", "text/csv"
+    )
+
+
+def compare_models(
+    rows: list[dict[str, Any]], labels: dict[str, str], data: list[dict[str, object]]
+) -> None:
+    if not data:
+        st.info("Выберите запуски с метриками.")
+        return
+    latest: dict[str, dict[str, float]] = {}
+    for point in data:
+        latest.setdefault(str(point["run"]), {})[str(point["key"])] = float(str(point["value"]))
+    keys = sorted({k for scores in latest.values() for k in scores})
+    fields = sorted({k for r in rows for k in r["params"]})
+    st.subheader("Что изменилось относительно эталона?")
+    st.caption("Точка — последнее значение запуска. Зафиксируйте остальные настройки фильтрами.")
+    a, b = st.columns(2)
+    metric = a.selectbox(
+        "Сравнить метрику",
+        keys,
+        index=next((keys.index(k) for k in ("accuracy", "loss") if k in keys), 0),
+    )
+    axis = b.selectbox(
+        "Группировать по",
+        ["Название", *fields],
+        index=fields.index("model") + 1 if "model" in fields else 0,
+    )
+    available = [n for n, v in latest.items() if metric in v]
+    ref = st.selectbox("Базовый запуск", available)
+    base = latest[ref][metric]
+    records = []
+    for r in rows:
+        name = labels[r["id"]]
+        if name not in available:
+            continue
+        value = latest[name][metric]
+        group = name if axis == "Название" else str(r["params"].get(axis, "—"))
+        records.append(
+            {
+                "Группа": group,
+                "Запуск": name,
+                "Значение": value,
+                "Δ к базе": value - base,
+                **{"p." + k: str(v) for k, v in r["params"].items()},
+                **{"m." + k: v for k, v in latest[name].items()},
+            }
+        )
+    frame = pd.DataFrame(records)
+    fig = px.scatter(
+        frame,
+        x="Значение",
+        y="Запуск",
+        color="Группа",
+        color_discrete_sequence=colors,
+        hover_data=["Δ к базе"],
+        labels={"Значение": metric},
+    )
+    fig.update_traces(marker_size=13)
+    fig.update_yaxes(
+        categoryorder="array",
+        categoryarray=frame.sort_values(["Группа", "Значение"])["Запуск"].tolist(),
+    )
+    fig.add_vline(x=base, line_dash="dot", line_color="#95a6ba")
+    fig.update_layout(
+        height=max(280, 110 + 42 * len(frame)),
+        margin={"t": 15, "b": 10},
+        showlegend=axis != "Название",
+    )
+    st.plotly_chart(fig)
+    st.caption("Пунктир — база. Δ = значение запуска минус база.")
+    st.dataframe(frame, hide_index=True)
+    st.download_button(
+        "Скачать сравнение CSV",
+        frame.to_csv(index=False).encode("utf-8-sig"),
+        "comparison.csv",
+        "text/csv",
+    )
 
 
 def dashboard(api: httpx.Client) -> None:
@@ -126,9 +258,12 @@ def dashboard(api: httpx.Client) -> None:
         for r in rows
     }
     ids = list(labels)
-    curves, params, table, files = st.tabs(
-        ["Динамика", "Параметры", "Все запуски", "Файлы и контекст"]
+    curves, comparison, params, table, files = st.tabs(
+        ["Динамика", "Сравнение", "Параметры", "Все запуски", "Файлы и контекст"]
     )
+    if any("revision" in r["params"] and "mode" in r["params"] for r in rows):
+        with st.expander("ACCORD · Разбор регрессий", expanded=False):
+            regressions(api, labels)
     chosen = st.sidebar.multiselect(
         "Запуски для графиков",
         ids,
@@ -205,6 +340,8 @@ def dashboard(api: httpx.Client) -> None:
             )
         else:
             st.info("Выберите запуски с метриками в боковой панели.")
+    with comparison:
+        compare_models(rows, labels, data)
     with params:
         st.subheader("Параметры и итоговые метрики")
         st.caption(
@@ -253,7 +390,7 @@ def dashboard(api: httpx.Client) -> None:
             blob = api.get(base + "/" + quote(name, safe="")).raise_for_status().content
             if name.lower().endswith((".png", ".jpg", ".jpeg")):
                 st.image(blob)
-            if name == "predictions.csv":
+            if name in {"predictions.csv", "trajectory.csv"}:
                 from io import BytesIO
 
                 st.dataframe(pd.read_csv(BytesIO(blob)), hide_index=True)

@@ -28,7 +28,7 @@ def test_dashboard(respx_mock, monkeypatch):
     app = AppTest.from_file(str(Path("src/ui/app.py").resolve()), default_timeout=30).run()
     assert not app.exception
     assert not app.error
-    assert len(app.get("plotly_chart")) == 2
+    assert len(app.get("plotly_chart")) == 3
     assert app.metric[0].value == "2 / 2"
     assert app.code[-1].value == "sample"
     app.sidebar.multiselect[1].select("1").run()
